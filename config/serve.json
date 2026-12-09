@@ -1,0 +1,25 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/spfx-build/spfx-serve.schema.json",
+  "port": 4321,
+  "https": true,
+  "serveConfigurations": {
+    "default": {
+      "pageUrl": "https://zkny4.sharepoint.com/sites/DeletionManagementPOC/Shared%20Documents/Forms/AllItems.aspx",
+      "customActions": {
+        "966ef072-254f-4f8b-aeea-7d63e76da0ad": {
+          "location": "ClientSideExtension.ListViewCommandSet.CommandBar",
+          "properties": {}
+        }
+      }
+    },
+    "deletionManager": {
+      "pageUrl": "https://zkny4.sharepoint.com/sites/DeletionManagementPOC/Shared%20Documents/Forms/AllItems.aspx",
+      "customActions": {
+        "966ef072-254f-4f8b-aeea-7d63e76da0ad": {
+          "location": "ClientSideExtension.ListViewCommandSet.CommandBar",
+          "properties": {}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Elements xmlns="http://schemas.microsoft.com/sharepoint/">
+    <ClientSideComponentInstance
+        Title="DeletionManager"
+        Location="ClientSideExtension.ListViewCommandSet.CommandBar"
+        ListTemplateId="100"
+        Properties="{}"
+        ComponentId="966ef072-254f-4f8b-aeea-7d63e76da0ad" />
+    <ClientSideComponentInstance
+        Title="DeletionManager"
+        Location="ClientSideExtension.ListViewCommandSet.CommandBar"
+        ListTemplateId="101"
+        Properties="{}"
+        ComponentId="966ef072-254f-4f8b-aeea-7d63e76da0ad" />
+</Elements>

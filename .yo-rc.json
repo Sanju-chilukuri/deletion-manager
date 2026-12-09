@@ -1,0 +1,22 @@
+{
+  "@microsoft/generator-sharepoint": {
+    "whichFolder": "subdir",
+    "solutionName": "deletion-manager",
+    "environment": "spo",
+    "packageManager": "npm",
+    "skipFeatureDeployment": true,
+    "useGulp": false,
+    "componentType": "extension",
+    "extensionType": "ListViewCommandSet",
+    "template": "none",
+    "componentName": "deletionManager",
+    "plusBeta": false,
+    "isCreatingSolution": true,
+    "nodeVersion": "24.22.3",
+    "sdksVersions": {},
+    "version": "1.24.1",
+    "libraryName": "deletion-manager",
+    "libraryId": "98a9f18b-e06a-4004-80fd-073ffd12feb7",
+    "solutionShortDescription": "deletion-manager description"
+  }
+}
