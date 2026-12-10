@@ -3,7 +3,7 @@
   "solution": {
     "name": "deletion-manager-client-side-solution",
     "id": "98a9f18b-e06a-4004-80fd-073ffd12feb7",
-    "version": "1.0.0.22",
+    "version": "1.0.0.25",
     "includeClientSideAssets": true,
     "skipFeatureDeployment": true,
     "developer": {

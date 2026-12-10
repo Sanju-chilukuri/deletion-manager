@@ -20,7 +20,12 @@ export function buildContentTarget(row: RowAccessor, list: IList, pageContext: I
   const isFolder = fsObjType === '1' || fsObjType === 1;
   const isFile = !isFolder && !!fileRef && !!row.getValueByName('File_x0020_Type');
 
-  const name: string = row.getValueByName('FileLeafRef') || row.getValueByName('Title') || '(untitled)';
+  // Plain list items (not a real file/folder) still have a FileLeafRef/FileRef under the hood -
+  // SharePoint auto-generates a synthetic one like "4_.000" for internal storage/versioning - so
+  // it must NOT be preferred as the display name here, only for actual files/folders.
+  const name: string = isFile || isFolder
+    ? row.getValueByName('FileLeafRef') || row.getValueByName('Title') || '(untitled)'
+    : row.getValueByName('Title') || row.getValueByName('FileLeafRef') || '(untitled)';
   const itemId = Number(row.getValueByName('ID'));
 
   return {

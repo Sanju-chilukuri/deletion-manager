@@ -7,7 +7,7 @@ import { MessageBar, MessageBarType } from '@fluentui/react/lib/MessageBar';
 import { Spinner } from '@fluentui/react/lib/Spinner';
 import { Stack } from '@fluentui/react/lib/Stack';
 import { ContentTarget } from '../models/ContentTarget';
-import { IDeletionRequestService, ListNotConfiguredError } from '../services/DeletionRequestService';
+import { DuplicateRequestError, IDeletionRequestService, ListNotConfiguredError } from '../services/DeletionRequestService';
 import { FriendlyError, toFriendlyError } from '../utils/errorUtils';
 
 export interface IDeletionRequestPanelProps {
@@ -53,7 +53,10 @@ export const DeletionRequestPanel: React.FC<IDeletionRequestPanelProps> = ({ isO
           await service.createRequest({ target, reason: trimmedReason });
           return { target };
         } catch (err) {
-          const error = err instanceof ListNotConfiguredError ? { message: err.message } : await toFriendlyError(err);
+          const error =
+            err instanceof ListNotConfiguredError || err instanceof DuplicateRequestError
+              ? { message: err.message }
+              : await toFriendlyError(err);
           return { target, error };
         }
       })

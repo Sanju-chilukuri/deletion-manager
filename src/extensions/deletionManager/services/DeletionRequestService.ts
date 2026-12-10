@@ -10,10 +10,21 @@ const REQUEST_LIST_TITLE = 'DeletionAuditLog';
 // their Author, not a real person, so it can never be a meaningful Level 1 approver.
 const SYSTEM_ACCOUNT_ID = 1073741823;
 
+// This project compiles to ES5 (see tsconfig-base.json), where `extends Error` silently breaks
+// the prototype chain - `instanceof` on these subclasses would always be false without this fix.
 export class ListNotConfiguredError extends Error {
   constructor() {
     super('Deletion request tracking has not been configured on this site.');
     this.name = 'ListNotConfiguredError';
+    Object.setPrototypeOf(this, ListNotConfiguredError.prototype);
+  }
+}
+
+export class DuplicateRequestError extends Error {
+  constructor(public readonly existingRequesterEmail: string) {
+    super(`A deletion request for this item is already in progress (requested by ${existingRequesterEmail}).`);
+    this.name = 'DuplicateRequestError';
+    Object.setPrototypeOf(this, DuplicateRequestError.prototype);
   }
 }
 
@@ -65,6 +76,12 @@ export class DeletionRequestService implements IDeletionRequestService {
     const listEndpoint = await this.getListEndpointOrThrow();
     const requestId = this.generateRequestId();
     const target: ContentTarget = input.target;
+
+    const existingRequester = await this.findInProgressRequester(listEndpoint, target);
+    if (existingRequester) {
+      throw new DuplicateRequestError(existingRequester);
+    }
+
     const ownerInfo = await this.resolveItemAuthor(target);
 
     const isSelfAuthored = !!ownerInfo.ownerEmail && ownerInfo.ownerEmail.toLowerCase() === this.requesterEmail.toLowerCase();
@@ -240,6 +257,31 @@ export class DeletionRequestService implements IDeletionRequestService {
       Log.error(LOG_SOURCE, err as Error);
       return [];
     }
+  }
+
+  /**
+   * Checks for an already-pending request on this exact item (same list + item id), regardless of
+   * who submitted it - relies on DeletionAuditLog's ReadSecurity being open to all users, since
+   * this would otherwise only ever see the current user's own rows. Not atomic: two users
+   * submitting at nearly the same moment can both pass this check before either row exists, so a
+   * rare duplicate is still possible - acceptable for this POC's scale.
+   */
+  private async findInProgressRequester(listEndpoint: string, target: ContentTarget): Promise<string | undefined> {
+    const filter =
+      `$filter=SourceListId eq '${target.listId}' and SourceItemId eq ${target.itemId} and ` +
+      `(WorkflowStatus eq 'PendingLevel1' or WorkflowStatus eq 'PendingLevel2')`;
+    const response = await this.spHttpClient.get(
+      `${listEndpoint}/items?${filter}&$select=RequestedByEmail&$top=1`,
+      SPHttpClient.configurations.v1,
+      { headers: { Accept: 'application/json;odata=nometadata' } }
+    );
+    if (!response.ok) {
+      // Fail open: if we can't check, don't block submission over it.
+      Log.error(LOG_SOURCE, new Error(`In-progress check failed with status ${response.status}`));
+      return undefined;
+    }
+    const json: { value: { RequestedByEmail: string }[] } = await response.json();
+    return json.value[0]?.RequestedByEmail;
   }
 
   private async getListEndpointOrThrow(): Promise<string> {

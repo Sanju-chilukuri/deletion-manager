@@ -11,11 +11,21 @@
   moved or quarantined — it stays visible and untouched until an approver actually deletes it, so
   there's no separate vault list/library to provision.
 
-  Read access is restricted to each item's own creator (ReadSecurity = 2), so ordinary users only
-  ever see their own requests via "My deletion requests" — this is enforced by SharePoint itself,
-  not by client-side filtering. The Power Automate approval flow's own connection (an account with
-  sufficient rights) reads/writes every row regardless, since that restriction only governs
-  ordinary users.
+  Read access is open to all users (ReadSecurity = 1) so the extension can detect a duplicate
+  in-progress request on the same item regardless of who submitted it — "My deletion requests"
+  still only displays each user's own rows, but that's a client-side filter, not a server-enforced
+  one, so ordinary users can see the full details of other people's requests via REST if they go
+  looking.
+
+  Ordinary users must be able to create rows but never edit or delete any (including their own) -
+  only the Power Automate flow's connection (a site owner) and site admins should ever update a
+  row's approval state. SharePoint's list-level WriteSecurity property does NOT reliably enforce
+  this in SharePoint Online (it's effectively a no-op outside classic list forms), so this is done
+  instead via an actual permission-level override scoped to just this one list: every principal
+  (group or individual user) holding -OrdinaryUserRoleName site-wide on this web has that same
+  role swapped for a new restricted role (view all + add items only, no edit, no delete) on this
+  list specifically. Their permissions everywhere else on the site are untouched. Owners (Full
+  Control) and Visitors (Read) are left as-is.
 
   The list is also set Hidden, so it doesn't appear in Site Contents, Quick Launch, or "New" menus
   for anyone except someone navigating to it directly (e.g. a site admin via List Settings URL).
@@ -32,6 +42,12 @@
   then pass the returned client ID here (or set it once via Set-PnPDefaultClientId so you never
   have to pass it again).
 
+.PARAMETER OrdinaryUserRoleName
+  The site-wide permission level ordinary (non-admin) users hold on this web, e.g. "Contribute
+  Without Delete". Any group or individual user holding this role gets it swapped, on this list
+  only, for a new restricted role that can view all requests and add new ones but never edit or
+  delete any row.
+
 .EXAMPLE
   ./Provision-DeletionRequestsList.ps1 -SiteUrl https://zkny4.sharepoint.com/sites/DeletionManagementPOC -ClientId <guid>
 #>
@@ -39,7 +55,9 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$SiteUrl,
 
-  [string]$ClientId
+  [string]$ClientId,
+
+  [string]$OrdinaryUserRoleName = 'Contribute Without Delete'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -131,18 +149,47 @@ if ($defaultView) {
   }
 }
 
-Write-Host "Restricting '$listTitle' read access to each author ('Read items that were created by the user')..."
-# ReadSecurity: 1 = all users read all items (default), 2 = users read only items they created.
-# Set via the list object's CSOM property rather than a cmdlet parameter, since that parameter's
-# availability has varied across PnP.PowerShell versions.
+Write-Host "Setting '$listTitle' to Read All (ReadSecurity = 1) and Hidden..."
+# ReadSecurity: 1 = all users read all items, 2 = users read only items they created.
 $listObj = Get-PnPList -Identity $listTitle -Includes ReadSecurity, Hidden
-$listObj.ReadSecurity = 2
+$listObj.ReadSecurity = 1
 $listObj.Hidden = $true
 $listObj.Update()
 Invoke-PnPQuery
 
+Write-Host "Restricting ordinary users ('$OrdinaryUserRoleName') on '$listTitle' to view+add only..."
+# WriteSecurity cannot be relied on in SharePoint Online to block edits (it's effectively a no-op
+# outside classic list forms), so this is enforced with real permission levels scoped to this one
+# list instead. Owners (Full Control) and Visitors (Read) are untouched.
+$restrictedRoleName = 'Submit Deletion Requests Only'
+if (-not (Get-PnPRoleDefinition -Identity $restrictedRoleName -ErrorAction SilentlyContinue)) {
+  Add-PnPRoleDefinition -RoleName $restrictedRoleName -Clone 'Read' -Include AddListItems `
+    -Description 'Can view all deletion requests and submit new ones; cannot edit or delete any row.' | Out-Null
+}
+
+Set-PnPList -Identity $listTitle -BreakRoleInheritance -CopyRoleAssignments:$true -ClearSubscopes:$true | Out-Null
+
+$list = Get-PnPList -Identity $listTitle
+Get-PnPProperty -ClientObject $list -Property RoleAssignments | Out-Null
+foreach ($ra in $list.RoleAssignments) {
+  Get-PnPProperty -ClientObject $ra -Property Member, RoleDefinitionBindings | Out-Null
+  $holdsOrdinaryRole = $ra.RoleDefinitionBindings | Where-Object { $_.Name -eq $OrdinaryUserRoleName }
+  if (-not $holdsOrdinaryRole) {
+    continue
+  }
+
+  Write-Host "  Restricting $($ra.Member.Title)..."
+  if ($ra.Member.PrincipalType -eq 'SharePointGroup') {
+    Set-PnPListPermission -Identity $listTitle -Group $ra.Member.Title -RemoveRole $OrdinaryUserRoleName
+    Set-PnPListPermission -Identity $listTitle -Group $ra.Member.Title -AddRole $restrictedRoleName
+  } else {
+    Set-PnPListPermission -Identity $listTitle -User $ra.Member.LoginName -RemoveRole $OrdinaryUserRoleName
+    Set-PnPListPermission -Identity $listTitle -User $ra.Member.LoginName -AddRole $restrictedRoleName
+  }
+}
+
 Write-Host "Done."
 Write-Host "Next steps:"
-Write-Host "  1. Verify '$listTitle''s Read access shows 'Read items that were created by the user' under List Settings > Advanced Settings."
+Write-Host "  1. Verify '$listTitle''s Permissions page shows ordinary users/groups on '$restrictedRoleName', not '$OrdinaryUserRoleName'."
 Write-Host "  2. Confirm '$listTitle' no longer appears in Site Contents / Quick Launch for a non-admin test account."
 Write-Host "  3. Build the approval flow per docs/powerautomate-approval-flow-v2.md."
