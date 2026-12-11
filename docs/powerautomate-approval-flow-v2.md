@@ -24,27 +24,28 @@ Condition: Workflow Status = PendingLevel1 ?
    ▼           ▼
 Level 1    Send "auto-approved"
 approval   email to requester
-   │           │
-┌──┴──┐        │
-Approve Reject │
- │       │     │
- │       └─ update item, email requester, STOP
+(28-day       │
+ timeout)     │
+┌──┴──┬────────────┐
+Approve Reject  (no response in 28 days)
+ │       │              │
+ │       └─ update item, email requester, STOP ──┘
  │                                          │
  └──────────────┬───────────────────────────┘
                  ▼
          Resolve site owners (only if not already set)
                  ▼
-         Level 2 approval
+         Level 2 approval (28-day timeout)
                  │
-            ┌────┴────┐
-          Approve   Reject
-            │          │
-      delete content   update item, email requester, STOP
-      update item,
-      email requester
+          ┌──────┼──────┐
+       Approve  Reject  (no response in 28 days)
+          │        │           │
+   delete content   └─ update item, email requester, STOP
+   update item,
+   email requester
 ```
 
-Two things to notice before you build this:
+Three things to notice before you build this:
 - There are **two separate points** where "Level 2 approval" happens in the actual designer — one
   at the end of the **Level 1 → Approve** path, one at the end of the **Level 1 skipped (No)**
   path. Power Automate has no "merge branches back together" — each branch is its own separate
@@ -52,6 +53,11 @@ Two things to notice before you build this:
   doc gives you the full instructions both times, in the order you'll actually click them.
 - **Reject stops everything.** Both "Level 1 → Reject" and "Level 2 → Reject" just update the item
   and send one email — don't add anything after them in that branch.
+- **28-day timeout = auto-reject.** Both approval actions (Level 1, and each copy of Level 2) have
+  a `P28D` timeout and a parallel "has timed out" branch that behaves exactly like a real Reject
+  outcome — same `Update item` fields, same style of email, just with an auto-decline comment
+  instead of a real reviewer's. Without this, an approval nobody ever responds to just waits
+  until Power Automate's own 30-day flow run limit silently kills the whole run with no cleanup.
 
 ## Before you start
 
@@ -114,6 +120,28 @@ Build all of this inside the **Yes** column.
    entirely — nothing has been touched or deleted yet.
    ```
    (The approver's optional comment is captured automatically — no extra setup.)
+6. Open this action's **Settings** (click the **...** on the action → **Settings**) and set
+   **Timeout** to `P28D` (ISO 8601 duration = 28 days). Without this, an approval nobody ever
+   responds to just waits forever until Power Automate's platform-wide 30-day flow run limit
+   kills the whole run with no cleanup — `WorkflowStatus` would stay stuck at `PendingLevel1`
+   forever with no rejection, no comment, nothing.
+
+### A1b. Auto-reject branch if Level 1 times out
+
+Click the small **+** directly below A1 (not below the Condition in A2) → **Add a parallel
+branch**. On the first action you add in this new branch, click **...** → **Configure run
+after** and tick **only** "has timed out" (untick "is successful" if it's ticked by default).
+This branch now runs exclusively when 28 days pass with zero response — it runs instead of A2,
+never alongside it.
+
+In this branch:
+1. **Update item**: `Level1Status` = `Declined`,
+   `Level1Comment` = `Automatically declined: no response from the approver within 28 days.`,
+   `WorkflowStatus` = `Rejected`.
+2. **Send an email (V2)** to `RequestedByEmail`: Subject
+   `Your deletion request was automatically declined (no response)`, Body
+   `<p>Your deletion request for "@{triggerOutputs()?['body/Title']}" was automatically declined because the Level 1 approver did not respond within 28 days. Nothing was deleted.</p>`
+3. **Stop here.** Add nothing else in this branch — same as any other Reject outcome.
 
 ### A2. Condition on the approval's outcome
 
@@ -183,7 +211,19 @@ above.
    - **Title**: `Final approval needed: "@{triggerOutputs()?['body/Title']}"`.
    - **Assigned to**: dynamic content `Level 2 Approver Email`.
    - **Details**: same style as Level 1, plus "Approving **permanently deletes** this content."
-5. **Condition** on `Outcome` = `Approve`:
+   - Same as Level 1: open **Settings** on this action and set **Timeout** to `P28D`.
+5. **Auto-reject branch if Level 2 times out** — click the small **+** directly below this
+   approval action → **Add a parallel branch**. On its first action, **...** → **Configure run
+   after** → tick only "has timed out". Build this once per copy of this block (so twice total,
+   once in Path A's copy and once in Path B's copy):
+   1. **Update item**: `Level2Status` = `Declined`,
+      `Level2Comment` = `Automatically declined: no response from the approver(s) within 28 days.`,
+      `WorkflowStatus` = `Rejected`.
+   2. **Send an email (V2)** to `RequestedByEmail`: Subject
+      `Your deletion request was automatically declined (no response)`, Body
+      `<p>Your deletion request for "@{triggerOutputs()?['body/Title']}" was automatically declined at final (Level 2) review because nobody responded within 28 days. Nothing was deleted.</p>`
+   3. **Stop here.**
+6. **Condition** on `Outcome` = `Approve`:
    - **Yes (Level 2 → Approve)**:
      1. **Switch** on `DMContentType`, cases `File`/`Folder`/`ListItem`, each doing **Send an HTTP
         request to SharePoint** (`POST`) to the matching `recycle()` endpoint:
@@ -246,6 +286,12 @@ name shown in your designer for the `outputs('...')` expression, don't assume it
      bin and `WorkflowStatus = Deleted`.
    - Submit a request where you ARE the author (or on system-created content) → confirm it goes
      straight down Path B, `Level1Status = Approved` already set, no Level 1 approval sent.
+   - To test the 28-day timeout branches without actually waiting 28 days: temporarily set the
+     approval action's **Timeout** to something short (e.g. `PT2M`, 2 minutes) in a test copy of
+     the flow, submit a request, and don't respond to the approval at all — confirm the
+     "has timed out" branch fires instead of the normal outcome Condition, with `Level1Status`/
+     `Level2Status` = `Declined`, the auto-decline comment, `WorkflowStatus = Rejected`, and the
+     requester email going out. Set it back to `P28D` afterward.
 
 ## What to double check
 
@@ -253,5 +299,9 @@ name shown in your designer for the `outputs('...')` expression, don't assume it
 - Each approval action's exact name for `outputs('...')` expressions — don't assume, check the
   designer.
 - `recycle()` only works within one site collection.
+- Each "Start and wait for an approval" action's **Timeout** is set to `P28D`, and each one has a
+  parallel branch configured to run only on "has timed out" — there are three approval actions
+  total (Level 1, plus Level 2 built once in Path A and once in Path B), so this needs doing three
+  times, easy to miss on one of the two Level 2 copies.
 - Nothing here has been run against a live tenant yet — expect small fixes, especially around
   exact expression syntax.
